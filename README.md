@@ -1,10 +1,10 @@
 # DanzmannCameras
 
-Modular camera support for player-controlled Pawns. A Look Component translates look input into the Pawn's Control Rotation -- the single value the engine's Gameplay Camera Component rig and the Mover Component both read to orient the view and the character. The Component sources its binding from a Danzmann Input Profile and the owning Pawn applies it automatically.
+Modular camera support for player-controlled Pawns. The Look Component sends mouse and gamepad input to the Player Controller, whose Control Rotation can drive the view and character orientation. The Look Component binds to the active Danzmann Input Profile when the Pawn applies it.
 
-Pawn-scoped by design and built to sit beside a stock `UGameplayCameraComponent`, not replace it. The plugin is also the intended home for shared Camera Rig assets authored for Epic's Gameplay Cameras framework.
+The plugin includes a Gameplay Cameras setup in its Content folder. `CA_Default` and `CDE_Default` are the camera asset and director. The bundled rigs cover third-person default and aim views, collision push, and clipping planes.
 
-> Depends on the sibling Danzmann plugins `DanzmannInput` and `DanzmannExperiences` (technically not really required, but highly suggested). Look binding rides `DanzmannInput`'s apply pipeline, so set the project's `DefaultInputComponentClass` variable in `Config/DefaultInput.ini` as the following:
+> Install [DanzmannInput](https://github.com/iVcente/DanzmannInput) alongside this plugin. The descriptor enables ModularGameplay. Enable Unreal's Gameplay Cameras plugin in the host project to use the bundled camera assets or the example below. Set the default input component in `Config/DefaultInput.ini`:
 > ```ini
 > [/Script/Engine.InputSettings]
 > DefaultInputComponentClass=/Script/DanzmannInput.DanzmannEnhancedInputComponent
@@ -14,9 +14,9 @@ Pawn-scoped by design and built to sit beside a stock `UGameplayCameraComponent`
 ## Concepts
 
 - `UDanzmannLookComponent` (`UPawnComponent`, implements `IDanzmannInputBinderInterface`): binds the mouse and gamepad `Look` Input Actions and feeds the owning Pawn's Control Rotation.
-  - `BindInputActions(EIC, Profile)`: binds `InputAction.Look.Mouse` and `InputAction.Look.Gamepad` on `ETriggerEvent::Triggered` to `Input_LookMouse()` / `Input_LookGamepad()`. There is no `Completed` handler -- look is per-frame accumulation consumed by the engine each tick, so there is nothing to clear on release;
-  - `Input_LookMouse(Value)`: the mouse value is a per-frame delta scaled by `MouseYaw/PitchSensitivity` and optionally low-pass smoothed (`bSmoothMouseInput`/`MouseSmoothingTime`) to strip hand-tremor micro-jitter;
-  - `Input_LookGamepad(Value)`: the stick value is an analog rate [`-1..1`], so it is scaled by a turn speed (`GamepadYawSpeed/GamepadPitchSpeed`) and delta time;
+  - `BindInputActions(EIC, Profile)`: binds `InputAction.Look.Mouse` and `InputAction.Look.Gamepad` on `ETriggerEvent::Triggered`. The engine consumes the accumulated look input each tick;
+  - `Input_LookMouseTriggered(Value)`: scales the per-frame mouse delta by `MouseYawSensitivity` and `MousePitchSensitivity`. Use `bSmoothMouseInput` and `MouseSmoothingTime` to apply optional low-pass smoothing;
+  - `Input_LookGamepadTriggered(Value)`: scales the stick's analog rate by `GamepadYawSpeed`, `GamepadPitchSpeed`, and delta time;
   - Both handlers call `AddControllerYawInput()`/`AddControllerPitchInput()` on the owning Pawn and never own or write Control Rotation themselves -- `APlayerController::UpdateRotation()` applies (and pitch-clamps) the accumulated input each tick, after which both the Gameplay Camera rig and the Mover Component (via `APlayerController::GetControlRotation()`) read the result.
 - Binding is automatic. The Component implements `IDanzmannInputBinderInterface`, so the owning Pawn's `UDanzmannEnhancedInputComponent` discovers it during the apply scan and calls `BindInputActions()` -- the Pawn never references the Component to wire it up.
 
@@ -24,9 +24,9 @@ Pawn-scoped by design and built to sit beside a stock `UGameplayCameraComponent`
 
 The natural design would be a `UGameplayCameraComponent` subclass that also binds look input. That is not possible in C++ across a module boundary: `UGameplayCameraComponent` and its base `UGameplayCameraComponentBase` are declared `MinimalAPI`, so their virtuals and `AddReferencedObjects()` are not DLL-exported and the linker cannot resolve a subclass's vtable from another module. Look input therefore lives in its own `UPawnComponent`, paired with a stock `UGameplayCameraComponent` on the Pawn.
 
-### Pitch limits live in data, not here
+### Pitch limits
 
-`UDanzmannLookComponent` deliberately does not clamp pitch. The clamp is the Player Camera Manager's `ViewPitchMin` and `ViewPitchMax`, which `UpdateRotation()` applies to the Control Rotation. These values are authored per-Pawn on `UDanzmannPawnData` (from [`DanzmannExperiences`](https://github.com/iVcente/DanzmannExperiences)) and pushed onto the local Player Camera Manager by `UDanzmannPawnDataComponent::ApplyPawnData()`. Keeping the limits as data (and off the Component) preserves the split: the Component owns the input, the Pawn Data owns the tuning.
+Set `ViewPitchMin` and `ViewPitchMax` on the project's Player Camera Manager when the project needs custom limits. `APlayerController::UpdateRotation()` applies those limits to Control Rotation.
 
 ## Usage
 
@@ -53,7 +53,7 @@ That is the whole integration. Whether look pitch feels inverted is an authoring
 
 ```
 Look Input Actions (Triggered)   [Mouse = delta | Gamepad = rate]
-  └─ UDanzmannLookComponent::Input_LookMouse / Input_LookGamepad(Value)
+  └─ UDanzmannLookComponent::Input_LookMouseTriggered() / Input_LookGamepadTriggered()
        ├─ Pawn->AddControllerYawInput()              Mouse: delta * sensitivity (optional smoothing) | Gamepad: rate  * speed * delta time
        └─ Pawn->AddControllerPitchInput()             
 APlayerController::UpdateRotation()  (each tick)         -> applies input, clamps pitch (ViewPitchMin/ViewPitchMax)
